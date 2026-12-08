@@ -1,0 +1,48 @@
+name: Build & Test Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+
+      - name: Run Unit Tests
+        run: gradle testReleaseUnitTest
+
+      - name: Download Silero v5.5 RU assets (if missing)
+        run: |
+          if [ ! -f app/src/main/assets/silero/backbone.pte ]; then
+            mkdir -p app/src/main/assets /tmp/ruvoice-assets
+            curl -L --fail "https://github.com/kost-t-human/ruvoice-tts/releases/download/v1.1.4/ruvoice-tts-1.1.4.apk" -o /tmp/ruvoice.apk
+            unzip -q /tmp/ruvoice.apk "assets/silero/*" "assets/morph.bin" "assets/hard_e.txt" "assets/symbols_ru.tsv" "assets/emoji_ru.tsv" -d /tmp/ruvoice-assets
+            cp -r /tmp/ruvoice-assets/assets/* app/src/main/assets/
+            rm -rf /tmp/ruvoice.apk /tmp/ruvoice-assets
+          fi
+
+      - name: Build Release APK
+        run: gradle assembleRelease
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GolosovayaChitalka-APK
+          path: app/build/outputs/apk/release/app-release.apk

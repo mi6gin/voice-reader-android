@@ -1,0 +1,28 @@
+# Gradle & Android build outputs
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Temporary files
+.tmp-*
+
+# Heavy binary TTS models & assets (downloaded automatically in CI / setup script)
+app/libs/*.aar
+app/src/main/assets/silero/
+app/src/main/assets/morph.bin
+app/src/main/assets/hard_e.txt
+app/src/main/assets/symbols_ru.tsv
+app/src/main/assets/emoji_ru.tsv
+app/src/main/assets/tts/
