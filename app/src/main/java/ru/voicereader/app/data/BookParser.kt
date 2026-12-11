@@ -7,6 +7,7 @@ import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import org.jsoup.Jsoup
+import org.jsoup.parser.Parser
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import ru.voicereader.app.model.ChapterMarker
@@ -25,8 +26,15 @@ object BookParser {
     @Volatile
     private var pdfBoxInitialized = false
 
-    private val BLOCK_SELECTOR = "h1, h2, h3, h4, p, blockquote, li"
-    private val TXT_CHAPTER_REGEX = Regex("^(глава|часть|раздел|пролог|эпилог|chapter|part)\\b.*", RegexOption.IGNORE_CASE)
+    private const val BLOCK_SELECTOR = "h1, h2, h3, h4, p, blockquote, li"
+
+    private val CHAPTER_KEYWORD_REGEX = Regex(
+        "^(глава|часть|раздел|книга|том|пролог|эпилог|введение|предисловие|послесловие|заключение|действие|акт|сцена|письмо|день|интерлюдия|chapter|part|prologue|epilogue)\\b.*",
+        RegexOption.IGNORE_CASE
+    )
+    private val ROMAN_HEADING_REGEX = Regex("^[IVXLCDM]{1,7}(\\.|\\s+[—–-]\\s+.*|\\s+[А-ЯЁA-Z].*)?$")
+    private val NUMBERED_HEADING_REGEX = Regex("^\\d{1,3}(\\.|\\s+[—–-]\\s+.*|\\s+[А-ЯЁA-Z].*)$")
+    private val PURE_NUMBER_REGEX = Regex("^\\d{1,3}$")
 
     fun parseFromUri(context: Context, uri: Uri): ParsedBook {
         val fileName = getDisplayName(context, uri) ?: "Книга"
@@ -42,7 +50,7 @@ object BookParser {
             .substringBeforeLast('.')
             .ifBlank { "Без названия" }
 
-        return when {
+        val parsed = when {
             lower.endsWith(".fb2.zip") -> parseFb2Zip(rawBytes, baseName)
             lower.endsWith(".fb2") -> parseFb2(rawBytes, baseName)
             lower.endsWith(".epub") -> parseEpub(rawBytes, baseName)
@@ -51,6 +59,70 @@ object BookParser {
             lower.endsWith(".txt") -> parseTxt(rawBytes, baseName)
             else -> detectAndParse(context, rawBytes, baseName)
         }
+
+        val finalChapters = if (parsed.chapters.isNotEmpty()) {
+            dedupeChapters(parsed.chapters)
+        } else {
+            detectChaptersFromParagraphs(parsed.paragraphs)
+        }
+        return parsed.copy(chapters = finalChapters)
+    }
+
+    /**
+     * Извлекает главы из уже готового списка абзацев (для TXT/PDF, книг без разметки
+     * и книг, импортированных в более старых версиях приложения).
+     */
+    fun detectChaptersFromParagraphs(paragraphs: List<String>): List<ChapterMarker> {
+        if (paragraphs.isEmpty()) return emptyList()
+        val detected = mutableListOf<ChapterMarker>()
+
+        paragraphs.forEachIndexed { idx, raw ->
+            val p = raw.trim()
+            if (p.isEmpty() || p.length > 95) return@forEachIndexed
+            val isHeading = when {
+                CHAPTER_KEYWORD_REGEX.matches(p) -> true
+                ROMAN_HEADING_REGEX.matches(p) && p.length <= 60 -> true
+                NUMBERED_HEADING_REGEX.matches(p) && p.length <= 70 && !p.endsWith(",") && !p.endsWith(";") -> true
+                PURE_NUMBER_REGEX.matches(p) -> true
+                else -> false
+            }
+            if (isHeading) {
+                detected.add(ChapterMarker(title = p.take(100), paragraphIndex = idx))
+            }
+        }
+
+        if (detected.isNotEmpty()) {
+            return dedupeChapters(detected)
+        }
+
+        // Если в длинной книге вообще нет явных заголовков — создаём навигационные разделы по 50 абзацев,
+        // чтобы пользователь всегда мог быстро перемещаться по книге.
+        if (paragraphs.size >= 80) {
+            val step = 50
+            val sections = mutableListOf<ChapterMarker>()
+            var partNum = 1
+            var i = 0
+            while (i < paragraphs.size) {
+                val preview = paragraphs[i].take(45).trimEnd()
+                sections.add(ChapterMarker(title = "Раздел $partNum — $preview…", paragraphIndex = i))
+                partNum++
+                i += step
+            }
+            return sections
+        }
+
+        return emptyList()
+    }
+
+    private fun dedupeChapters(chapters: List<ChapterMarker>): List<ChapterMarker> {
+        val seenIndices = HashSet<Int>()
+        val result = mutableListOf<ChapterMarker>()
+        for (ch in chapters.sortedBy { it.paragraphIndex }) {
+            if (ch.title.isNotBlank() && seenIndices.add(ch.paragraphIndex)) {
+                result.add(ch)
+            }
+        }
+        return result
     }
 
     private fun detectAndParse(context: Context?, bytes: ByteArray, fallbackTitle: String): ParsedBook {
@@ -105,19 +177,13 @@ object BookParser {
                 .filter { it.isNotBlank() }
         }
 
-        val chapters = mutableListOf<ChapterMarker>()
-        paragraphs.forEachIndexed { idx, p ->
-            if (p.length <= 90 && TXT_CHAPTER_REGEX.matches(p)) {
-                chapters.add(ChapterMarker(title = p, paragraphIndex = idx))
-            }
-        }
-
+        val finalParagraphs = paragraphs.ifEmpty { listOf("Файл не содержит текста.") }
         return ParsedBook(
             title = fallbackTitle,
             author = "",
             format = "TXT",
-            paragraphs = paragraphs.ifEmpty { listOf("Файл не содержит текста.") },
-            chapters = chapters
+            paragraphs = finalParagraphs,
+            chapters = detectChaptersFromParagraphs(finalParagraphs)
         )
     }
 
@@ -222,10 +288,13 @@ object BookParser {
                             if (inBody && insideTextTag) {
                                 val cleaned = cleanParagraph(currentTagText.toString())
                                 if (cleaned.isNotBlank()) {
+                                    val idx = paragraphs.size
                                     paragraphs.add(cleaned)
                                     if (inSectionTitle) {
                                         if (currentChapterTitle.isNotEmpty()) currentChapterTitle.append(' ')
                                         currentChapterTitle.append(cleaned)
+                                    } else if (name == "subtitle" && cleaned.length <= 100) {
+                                        chapters.add(ChapterMarker(cleaned, idx))
                                     }
                                 }
                                 insideTextTag = false
@@ -273,6 +342,12 @@ object BookParser {
         return stack.joinToString("/")
     }
 
+    private data class RawTocEntry(
+        val title: String,
+        val path: String,
+        val fragment: String?
+    )
+
     private fun parseEpub(bytes: ByteArray, fallbackTitle: String): ParsedBook {
         val entries = mutableMapOf<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
@@ -290,7 +365,7 @@ object BookParser {
             ?: entries.entries.firstOrNull { it.key.equals("META-INF/container.xml", ignoreCase = true) }?.value
         val containerXml = containerBytes?.let { String(it, Charsets.UTF_8) }
         val rawOpfPath = containerXml?.let {
-            Jsoup.parse(it, "", org.jsoup.parser.Parser.xmlParser())
+            Jsoup.parse(it, "", Parser.xmlParser())
                 .selectFirst("rootfile")
                 ?.attr("full-path")
         } ?: entries.keys.firstOrNull { it.lowercase().endsWith(".opf") }
@@ -303,14 +378,12 @@ object BookParser {
         var title = fallbackTitle
         var author = ""
         val orderedHtmlPaths = mutableListOf<String>()
+        var navPath: String? = null
+        var ncxPath: String? = null
 
         if (opfPath != null && opfBytes != null) {
             val opfDir = opfPath.substringBeforeLast('/', "")
-            val opfDoc = Jsoup.parse(
-                String(opfBytes, Charsets.UTF_8),
-                "",
-                org.jsoup.parser.Parser.xmlParser()
-            )
+            val opfDoc = Jsoup.parse(String(opfBytes, Charsets.UTF_8), "", Parser.xmlParser())
             val parsedTitle = opfDoc.selectFirst("dc|title, title")?.text()?.trim()
             if (!parsedTitle.isNullOrBlank()) title = parsedTitle
             author = opfDoc.selectFirst("dc|creator, creator")?.text()?.trim().orEmpty()
@@ -319,8 +392,19 @@ object BookParser {
             opfDoc.select("manifest > item").forEach { item ->
                 val id = item.attr("id")
                 val href = item.attr("href")
+                val props = item.attr("properties")
+                val mediaType = item.attr("media-type")
                 if (id.isNotBlank() && href.isNotBlank()) {
-                    manifest[id] = resolveZipPath(opfDir, href)
+                    val resolved = resolveZipPath(opfDir, href)
+                    manifest[id] = resolved
+                    if (props.split(' ').any { it.equals("nav", ignoreCase = true) }) {
+                        navPath = resolved
+                    }
+                    if (mediaType.equals("application/x-dtbncx+xml", ignoreCase = true) ||
+                        resolved.lowercase().endsWith(".ncx")
+                    ) {
+                        ncxPath = resolved
+                    }
                 }
             }
             opfDoc.select("spine > itemref").forEach { itemRef ->
@@ -338,8 +422,13 @@ object BookParser {
             )
         }
 
+        // Извлекаем официальное оглавление EPUB (nav.xhtml или toc.ncx)
+        val tocEntries = parseEpubToc(entries, navPath, ncxPath)
+
         val paragraphs = mutableListOf<String>()
-        val chapters = mutableListOf<ChapterMarker>()
+        val headingChapters = mutableListOf<ChapterMarker>()
+        val pathToFirstParagraph = mutableMapOf<String, Int>()
+        val pathAndFragmentToParagraph = mutableMapOf<String, Int>()
 
         for (path in orderedHtmlPaths) {
             val contentBytes = entries[path]
@@ -348,18 +437,33 @@ object BookParser {
             val html = decodeTextSmart(contentBytes)
             val doc = Jsoup.parse(html)
             doc.select("script, style, nav").remove()
+
+            val startIdxForFile = paragraphs.size
             val blocks = doc.select(BLOCK_SELECTOR)
             if (blocks.isNotEmpty()) {
                 for (el in blocks) {
-                    // Пропускаем контейнер (например, <blockquote> или <li>), если внутри есть дочерние блоки (<p>, <h1>...),
-                    // чтобы избежать дублирования текста цитат и списков.
                     if (el.select(BLOCK_SELECTOR).size > 1) continue
 
                     val cleaned = cleanParagraph(el.text())
                     if (cleaned.isNotBlank()) {
+                        val pIdx = paragraphs.size
+                        // Привязываем id самого блока и ближайших предков к индексу абзаца для точных ссылок #anchor из TOC
+                        var cur: org.jsoup.nodes.Element? = el
+                        var depth = 0
+                        while (cur != null && depth < 4) {
+                            val elemId = cur.id()
+                            if (elemId.isNotBlank()) {
+                                pathAndFragmentToParagraph.putIfAbsent("${path.lowercase()}#$elemId", pIdx)
+                            }
+                            cur = cur.parent()
+                            depth++
+                        }
+
                         val tag = el.tagName().lowercase()
-                        if ((tag == "h1" || tag == "h2" || tag == "h3") && cleaned.length <= 120) {
-                            chapters.add(ChapterMarker(title = cleaned, paragraphIndex = paragraphs.size))
+                        val cls = el.className().lowercase()
+                        val isHeadingClass = cls.contains("title") || cls.contains("chapter") || cls.contains("head")
+                        if ((tag == "h1" || tag == "h2" || tag == "h3" || isHeadingClass) && cleaned.length <= 120) {
+                            headingChapters.add(ChapterMarker(title = cleaned, paragraphIndex = pIdx))
                         }
                         paragraphs.add(cleaned)
                     }
@@ -369,6 +473,31 @@ object BookParser {
                 val cleaned = cleanParagraph(bodyText)
                 if (cleaned.isNotBlank()) paragraphs.add(cleaned)
             }
+
+            if (paragraphs.size > startIdxForFile) {
+                pathToFirstParagraph.putIfAbsent(path.lowercase(), startIdxForFile)
+            }
+        }
+
+        // Сопоставляем записи из TOC (nav.xhtml / toc.ncx) с реальными индексами абзацев
+        val tocChapters = mutableListOf<ChapterMarker>()
+        for (toc in tocEntries) {
+            val keyPath = toc.path.lowercase()
+            val idx = if (!toc.fragment.isNullOrBlank()) {
+                pathAndFragmentToParagraph["$keyPath#${toc.fragment}"]
+                    ?: pathToFirstParagraph[keyPath]
+            } else {
+                pathToFirstParagraph[keyPath]
+            }
+            if (idx != null && idx in paragraphs.indices) {
+                tocChapters.add(ChapterMarker(title = toc.title.take(100), paragraphIndex = idx))
+            }
+        }
+
+        val chosenChapters = when {
+            tocChapters.isNotEmpty() -> tocChapters
+            headingChapters.isNotEmpty() -> headingChapters
+            else -> detectChaptersFromParagraphs(paragraphs)
         }
 
         return ParsedBook(
@@ -376,8 +505,62 @@ object BookParser {
             author = author,
             format = "EPUB",
             paragraphs = paragraphs.ifEmpty { listOf("Не удалось извлечь текст из книги EPUB.") },
-            chapters = chapters
+            chapters = chosenChapters
         )
+    }
+
+    private fun parseEpubToc(
+        entries: Map<String, ByteArray>,
+        navPath: String?,
+        ncxPath: String?
+    ): List<RawTocEntry> {
+        // 1. EPUB 3 nav.xhtml
+        if (navPath != null) {
+            val bytes = entries[navPath]
+                ?: entries.entries.firstOrNull { it.key.equals(navPath, ignoreCase = true) }?.value
+            if (bytes != null) {
+                val navDir = navPath.substringBeforeLast('/', "")
+                val doc = Jsoup.parse(decodeTextSmart(bytes))
+                val tocNav = doc.select("nav").firstOrNull { nav ->
+                    nav.attr("epub:type").contains("toc", ignoreCase = true) ||
+                        nav.attr("role").equals("doc-toc", ignoreCase = true) ||
+                        nav.id().contains("toc", ignoreCase = true)
+                } ?: doc.selectFirst("nav")
+                val links = tocNav?.select("a[href]").orEmpty()
+                val result = links.mapNotNull { a ->
+                    val rawHref = a.attr("href").trim()
+                    val label = cleanParagraph(a.text())
+                    if (rawHref.isBlank() || label.isBlank()) return@mapNotNull null
+                    val fragment = rawHref.substringAfter('#', "").ifBlank { null }
+                    val resolved = resolveZipPath(navDir, rawHref)
+                    RawTocEntry(label, resolved, fragment)
+                }
+                if (result.isNotEmpty()) return result
+            }
+        }
+
+        // 2. EPUB 2 toc.ncx
+        val effectiveNcx = ncxPath ?: entries.keys.firstOrNull { it.lowercase().endsWith(".ncx") }
+        if (effectiveNcx != null) {
+            val bytes = entries[effectiveNcx]
+                ?: entries.entries.firstOrNull { it.key.equals(effectiveNcx, ignoreCase = true) }?.value
+            if (bytes != null) {
+                val ncxDir = effectiveNcx.substringBeforeLast('/', "")
+                val doc = Jsoup.parse(decodeTextSmart(bytes), "", Parser.xmlParser())
+                val navPoints = doc.select("navPoint")
+                val result = navPoints.mapNotNull { np ->
+                    val label = cleanParagraph(np.selectFirst("navLabel > text")?.text().orEmpty())
+                    val src = np.selectFirst("content")?.attr("src")?.trim().orEmpty()
+                    if (label.isBlank() || src.isBlank()) return@mapNotNull null
+                    val fragment = src.substringAfter('#', "").ifBlank { null }
+                    val resolved = resolveZipPath(ncxDir, src)
+                    RawTocEntry(label, resolved, fragment)
+                }
+                if (result.isNotEmpty()) return result
+            }
+        }
+
+        return emptyList()
     }
 
     private fun parseDocx(bytes: ByteArray, fallbackTitle: String): ParsedBook {

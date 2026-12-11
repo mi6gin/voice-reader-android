@@ -102,6 +102,13 @@ fun ReaderScreen(
     var showTocSheet by remember { mutableStateOf(false) }
 
     val isBookmarked = state.bookmarks.any { it.paragraphIndex == state.currentParagraphIndex }
+    val chapterIndexSet = remember(state.chapters) {
+        state.chapters.map { it.paragraphIndex }.toSet()
+    }
+    val currentChapterIndex = remember(state.chapters, state.currentParagraphIndex) {
+        state.chapters.indexOfLast { it.paragraphIndex <= state.currentParagraphIndex }
+    }
+    val currentChapter = state.chapters.getOrNull(currentChapterIndex)
 
     LaunchedEffect(state.currentParagraphIndex) {
         if (state.paragraphs.isNotEmpty() && state.currentParagraphIndex in state.paragraphs.indices) {
@@ -115,67 +122,96 @@ fun ReaderScreen(
     Scaffold(
         containerColor = palette.background,
         topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.size(52.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "К списку книг",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(28.dp)
+            Column(modifier = Modifier.background(palette.surface)) {
+                TopAppBar(
+                    navigationIcon = {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.size(52.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "К списку книг",
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    },
+                    title = {
+                        Text(
+                            text = state.currentBook?.title ?: "Чтение",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                    }
-                },
-                title = {
-                    Text(
-                        text = state.currentBook?.title ?: "Чтение",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                actions = {
-                    IconButton(
-                        onClick = onToggleBookmark,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                            contentDescription = if (isBookmarked) "Убрать закладку" else "Поставить закладку",
-                            tint = if (isBookmarked) palette.primary else palette.textPrimary,
-                            modifier = Modifier.size(27.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = { showTocSheet = true },
-                        modifier = Modifier.size(48.dp)
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = onToggleBookmark,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                contentDescription = if (isBookmarked) "Убрать закладку" else "Поставить закладку",
+                                tint = if (isBookmarked) palette.primary else palette.textPrimary,
+                                modifier = Modifier.size(27.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = "Настройки",
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(27.dp)
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = palette.surface)
+                )
+                // Явная удобная панель текущей главы — одно нажатие открывает список глав и закладок
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(palette.surfaceVariant.copy(alpha = 0.7f))
+                        .clickable { showTocSheet = true }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.FormatListBulleted,
-                            contentDescription = "Оглавление и закладки",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(27.dp)
+                            contentDescription = null,
+                            tint = palette.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = currentChapter?.title ?: "Оглавление и закладки",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = "Настройки",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(27.dp)
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = palette.surface)
-            )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (state.chapters.isNotEmpty()) "Главы (${state.chapters.size}) ▾" else "Главы ▾",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.primary
+                    )
+                }
+            }
         },
         bottomBar = {
             Surface(
@@ -310,6 +346,7 @@ fun ReaderScreen(
         ) {
             itemsIndexed(state.paragraphs) { index, paragraph ->
                 val isCurrent = index == state.currentParagraphIndex
+                val isChapterHeading = index in chapterIndexSet
                 // Одинаковые отступы и толщина рамки у всех абзацев, чтобы строки не прыгали при подсветке
                 Card(
                     shape = RoundedCornerShape(14.dp),
@@ -327,9 +364,10 @@ fun ReaderScreen(
                 ) {
                     Text(
                         text = paragraph,
-                        fontSize = settings.fontSizeSp.sp,
-                        lineHeight = (settings.fontSizeSp * 1.45f).sp,
-                        color = palette.textPrimary,
+                        fontSize = if (isChapterHeading) (settings.fontSizeSp + 3).sp else settings.fontSizeSp.sp,
+                        fontWeight = if (isChapterHeading) FontWeight.Bold else FontWeight.Normal,
+                        lineHeight = if (isChapterHeading) ((settings.fontSizeSp + 3) * 1.35f).sp else (settings.fontSizeSp * 1.45f).sp,
+                        color = if (isChapterHeading && !isCurrent) palette.primary else palette.textPrimary,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                     )
                 }
@@ -344,6 +382,7 @@ fun ReaderScreen(
         TocAndBookmarksSheet(
             chapters = state.chapters,
             bookmarks = state.bookmarks,
+            currentChapterIndex = currentChapterIndex,
             theme = settings.theme,
             onDismiss = { showTocSheet = false },
             onSelectParagraph = { idx ->
@@ -359,6 +398,7 @@ fun ReaderScreen(
 private fun TocAndBookmarksSheet(
     chapters: List<ChapterMarker>,
     bookmarks: List<Bookmark>,
+    currentChapterIndex: Int,
     theme: ReadingTheme,
     onDismiss: () -> Unit,
     onSelectParagraph: (Int) -> Unit
@@ -366,6 +406,9 @@ private fun TocAndBookmarksSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val palette = paletteFor(theme)
     var selectedTab by remember { mutableIntStateOf(if (chapters.isNotEmpty()) 0 else 1) }
+    val chaptersListState = rememberLazyListState(
+        initialFirstVisibleItemIndex = currentChapterIndex.coerceAtLeast(0)
+    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -406,22 +449,25 @@ private fun TocAndBookmarksSheet(
                     )
                 } else {
                     LazyColumn(
+                        state = chaptersListState,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(360.dp)
+                            .height(380.dp)
                     ) {
-                        itemsIndexed(chapters) { _, chapter ->
+                        itemsIndexed(chapters) { idx, chapter ->
+                            val isActiveChapter = idx == currentChapterIndex
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .background(if (isActiveChapter) palette.activeParagraphBg else Color.Transparent)
                                     .clickable { onSelectParagraph(chapter.paragraphIndex) }
                                     .padding(horizontal = 20.dp, vertical = 14.dp)
                             ) {
                                 Text(
-                                    text = chapter.title,
+                                    text = if (isActiveChapter) "▶ ${chapter.title}" else chapter.title,
                                     fontSize = 18.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = palette.textPrimary,
+                                    fontWeight = if (isActiveChapter) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isActiveChapter) palette.primary else palette.textPrimary,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )

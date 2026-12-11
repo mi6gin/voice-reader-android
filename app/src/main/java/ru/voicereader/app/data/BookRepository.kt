@@ -139,21 +139,45 @@ class BookRepository(
         }
     }
 
-    fun loadChapters(bookId: String): List<ChapterMarker> {
+    fun loadChapters(bookId: String, paragraphs: List<String> = emptyList()): List<ChapterMarker> {
         val file = File(booksDir, "$bookId.chapters.json")
-        if (!file.exists()) return emptyList()
-        return try {
-            val arr = JSONArray(file.readText(Charsets.UTF_8))
-            List(arr.length()) { i ->
-                val obj = arr.getJSONObject(i)
-                ChapterMarker(
-                    title = obj.getString("title"),
-                    paragraphIndex = obj.getInt("paragraphIndex")
-                )
+        if (file.exists()) {
+            val loaded = try {
+                val arr = JSONArray(file.readText(Charsets.UTF_8))
+                List(arr.length()) { i ->
+                    val obj = arr.getJSONObject(i)
+                    ChapterMarker(
+                        title = obj.getString("title"),
+                        paragraphIndex = obj.getInt("paragraphIndex")
+                    )
+                }
+            } catch (_: Exception) {
+                emptyList()
             }
-        } catch (_: Exception) {
-            emptyList()
+            if (loaded.isNotEmpty()) return loaded
         }
+        // Для книг, импортированных до добавления оглавления, автоматически строим главы из абзацев
+        if (paragraphs.isNotEmpty()) {
+            val detected = BookParser.detectChaptersFromParagraphs(paragraphs)
+            if (detected.isNotEmpty()) {
+                saveChapters(bookId, detected)
+            }
+            return detected
+        }
+        return emptyList()
+    }
+
+    private fun saveChapters(bookId: String, chapters: List<ChapterMarker>) {
+        val chaptersArr = JSONArray()
+        chapters.forEach { ch ->
+            chaptersArr.put(
+                JSONObject().apply {
+                    put("title", ch.title)
+                    put("paragraphIndex", ch.paragraphIndex)
+                }
+            )
+        }
+        writeFileAtomic(File(booksDir, "$bookId.chapters.json"), chaptersArr.toString())
     }
 
     @Synchronized

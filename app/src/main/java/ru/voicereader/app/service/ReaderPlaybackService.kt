@@ -80,7 +80,7 @@ object PlaybackController {
                 sendAction(context, ReaderPlaybackService.ACTION_PAUSE)
             }
             val paragraphs = repo!!.loadParagraphs(book.id)
-            val chapters = repo!!.loadChapters(book.id)
+            val chapters = repo!!.loadChapters(book.id, paragraphs)
             val bookmarks = repo!!.loadBookmarks(book.id)
             val safeIndex = book.currentParagraph.coerceIn(0, (paragraphs.size - 1).coerceAtLeast(0))
             val safeChunk = if (book.isFinished) 0 else book.currentChunk.coerceAtLeast(0)

@@ -75,4 +75,21 @@ class BookRepositoryTest {
         val afterRemove = repo.toggleBookmark(book.id, 1, "Два")
         assertTrue(afterRemove.isEmpty())
     }
+
+    @Test
+    fun legacyBookWithoutChaptersFile_autoDetectsChaptersOnOpen() {
+        val dir = tempFolder.newFolder("legacy")
+        val repo = BookRepository(dir)
+        val paragraphs = listOf("Глава 1", "Текст первой главы.", "Глава 2", "Текст второй главы.")
+        val book = repo.saveNewBook(ParsedBook("Старая книга", "", "TXT", paragraphs, chapters = emptyList()))
+
+        // Убеждаемся, что файла глав нет (имитация книги из v2.0)
+        File(dir, "${book.id}.chapters.json").delete()
+
+        val chapters = repo.loadChapters(book.id, paragraphs)
+        assertEquals(2, chapters.size)
+        assertEquals("Глава 1", chapters[0].title)
+        assertEquals(2, chapters[1].paragraphIndex)
+        assertTrue(File(dir, "${book.id}.chapters.json").exists())
+    }
 }

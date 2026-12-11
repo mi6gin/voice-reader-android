@@ -50,4 +50,25 @@ class BookParserTest {
         assertEquals("Глава 2. Продолжение", parsed.chapters[1].title)
         assertEquals(2, parsed.chapters[1].paragraphIndex)
     }
+
+    @Test
+    fun parseEpub_extractsTocFromNavXhtml() {
+        val bytes = javaClass.classLoader!!.getResourceAsStream("epub-relative-chapter.epub")!!.readBytes()
+        val parsed = BookParser.parseBytes(bytes, "epub-relative-chapter.epub")
+
+        assertTrue("Оглавление из nav.xhtml должно извлекаться: ${parsed.chapters}", parsed.chapters.size >= 2)
+        assertEquals(0, parsed.chapters[0].paragraphIndex)
+        assertEquals(1, parsed.chapters[1].paragraphIndex)
+    }
+
+    @Test
+    fun detectChapters_handlesRomanNumeralsAndFallbackSections() {
+        val romanBook = listOf("I", "Текст первой главы.", "II", "Текст второй главы.", "Эпилог", "Конец.")
+        val romanChapters = BookParser.detectChaptersFromParagraphs(romanBook)
+        assertEquals(listOf(0, 2, 4), romanChapters.map { it.paragraphIndex })
+
+        val plainLongBook = List(120) { "Обычный абзац номер ${it + 1} без заголовка." }
+        val fallbackSections = BookParser.detectChaptersFromParagraphs(plainLongBook)
+        assertEquals(listOf(0, 50, 100), fallbackSections.map { it.paragraphIndex })
+    }
 }
