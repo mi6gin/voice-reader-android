@@ -71,4 +71,29 @@ class BookParserTest {
         val fallbackSections = BookParser.detectChaptersFromParagraphs(plainLongBook)
         assertEquals(listOf(0, 50, 100), fallbackSections.map { it.paragraphIndex })
     }
+
+    @Test
+    fun bookScanner_extractsFb2TitleAuthorAndCover() {
+        val fakeImageBytes = byteArrayOf(1, 2, 3, 4, 5, 6)
+        val b64 = java.util.Base64.getEncoder().encodeToString(fakeImageBytes)
+        val fb2 = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <FictionBook xmlns:l="http://www.w3.org/1999/xlink">
+              <description><title-info>
+                <author><first-name>Антон</first-name><last-name>Чехов</last-name></author>
+                <book-title>Вишнёвый сад</book-title>
+                <coverpage><image l:href="#cover.jpg"/></coverpage>
+              </title-info></description>
+              <body><section><p>Текст.</p></section></body>
+              <binary id="cover.jpg" content-type="image/jpeg">$b64</binary>
+            </FictionBook>
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+
+        val meta = BookScanner.extractFb2MetaFromBytes(fb2, "fallback", needCover = true)
+        assertEquals("Вишнёвый сад", meta.title)
+        assertEquals("Антон Чехов", meta.author)
+        assertTrue(meta.coverBytes != null && meta.coverBytes!!.contentEquals(fakeImageBytes))
+        assertTrue(BookScanner.isSupportedBookName("book.fb2.zip"))
+        assertTrue(BookScanner.isSupportedBookName("Novel.EPUB"))
+    }
 }

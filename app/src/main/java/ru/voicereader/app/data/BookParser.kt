@@ -40,7 +40,20 @@ object BookParser {
         val fileName = getDisplayName(context, uri) ?: "Книга"
         val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: throw IllegalStateException("Не удалось прочитать выбранный файл")
-        return parseBytes(rawBytes, fileName, context)
+        val parsed = parseBytes(rawBytes, fileName, context)
+        val coverBytes = BookScanner.extractCoverBytesFromBytes(rawBytes, fileName)
+        return parsed.copy(coverBytes = coverBytes)
+    }
+
+    fun parseFromFile(context: Context, file: java.io.File): ParsedBook {
+        val rawBytes = file.readBytes()
+        val parsed = parseBytes(rawBytes, file.name, context)
+        val coverBytes = if (parsed.format == "PDF") {
+            BookScanner.extractPdfCoverFromFile(file)
+        } else {
+            BookScanner.extractCoverBytesFromBytes(rawBytes, file.name)
+        }
+        return parsed.copy(coverBytes = coverBytes, sourceFilePath = file.absolutePath)
     }
 
     fun parseBytes(rawBytes: ByteArray, fileName: String, context: Context? = null): ParsedBook {

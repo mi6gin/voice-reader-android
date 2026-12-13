@@ -19,9 +19,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -63,6 +64,7 @@ fun LibraryScreen(
     isImporting: Boolean,
     importError: String?,
     onClearImportError: () -> Unit,
+    onScanDevice: () -> Unit,
     onPickBook: () -> Unit,
     onOpenBook: (BookMetadata) -> Unit,
     onContinueListening: (BookMetadata) -> Unit,
@@ -110,11 +112,11 @@ fun LibraryScreen(
                 .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
             Button(
-                onClick = onPickBook,
+                onClick = onScanDevice,
                 enabled = !isImporting,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(68.dp),
+                    .height(66.dp),
                 shape = RoundedCornerShape(18.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = palette.primary,
@@ -131,22 +133,37 @@ fun LibraryScreen(
                     Text("Открываю книгу...", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 } else {
                     Icon(
-                        imageVector = Icons.Default.Add,
+                        imageVector = Icons.Default.Search,
                         contentDescription = null,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(28.dp)
                     )
                     Spacer(Modifier.width(10.dp))
-                    Text("Открыть книгу", fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    Text("Найти книги на телефоне", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
             Spacer(Modifier.height(8.dp))
-            Text(
-                text = "Поддерживаются: FB2, EPUB, TXT, PDF, DOCX",
-                fontSize = 15.sp,
-                color = palette.textSecondary,
-                modifier = Modifier.padding(horizontal = 4.dp)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "FB2, EPUB, TXT, PDF, DOCX",
+                    fontSize = 14.sp,
+                    color = palette.textSecondary,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
+                TextButton(onClick = onPickBook, enabled = !isImporting) {
+                    Icon(
+                        imageVector = Icons.Default.FolderOpen,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Выбрать файл вручную", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
 
             if (importError != null) {
                 Spacer(Modifier.height(10.dp))
@@ -279,75 +296,87 @@ private fun BookCard(
             .fillMaxWidth()
             .clickable(onClick = onClick)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.Top) {
+                BookCoverView(
+                    title = book.title,
+                    format = book.format,
+                    coverPath = book.coverPath,
+                    width = 62.dp,
+                    height = 92.dp
+                )
+                Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = book.title,
-                        fontSize = 21.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.textPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                    Row(verticalAlignment = Alignment.Top) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = book.title,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.textPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (book.author.isNotBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = book.author,
+                                    fontSize = 16.sp,
+                                    color = palette.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onDeleteClick,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Удалить книгу",
+                                tint = palette.textSecondary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    LinearProgressIndicator(
+                        progress = { book.progressPercent / 100f },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                        color = palette.primary,
+                        trackColor = palette.surfaceVariant
                     )
-                    if (book.author.isNotBlank()) {
-                        Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .background(palette.surfaceVariant, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = book.format,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textSecondary
+                            )
+                        }
                         Text(
-                            text = book.author,
-                            fontSize = 17.sp,
-                            color = palette.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = "Прочитано ${book.progressPercent}%",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textSecondary
                         )
                     }
                 }
-                IconButton(
-                    onClick = onDeleteClick,
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Delete,
-                        contentDescription = "Удалить книгу",
-                        tint = palette.textSecondary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-            LinearProgressIndicator(
-                progress = { book.progressPercent / 100f },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(4.dp)),
-                color = palette.primary,
-                trackColor = palette.surfaceVariant
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .background(palette.surfaceVariant, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = book.format,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.textSecondary
-                    )
-                }
-                Text(
-                    text = "Прочитано ${book.progressPercent}%",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = palette.textSecondary
-                )
             }
 
             if (isLatest) {

@@ -89,7 +89,9 @@ data class BookMetadata(
     val currentParagraph: Int = 0,
     val currentChunk: Int = 0,
     val isFinished: Boolean = false,
-    val lastOpenedAt: Long = System.currentTimeMillis()
+    val lastOpenedAt: Long = System.currentTimeMillis(),
+    val coverPath: String? = null,
+    val sourceFilePath: String? = null
 ) {
     val progressPercent: Int
         get() = when {
@@ -104,7 +106,20 @@ data class ParsedBook(
     val author: String,
     val format: String,
     val paragraphs: List<String>,
-    val chapters: List<ChapterMarker> = emptyList()
+    val chapters: List<ChapterMarker> = emptyList(),
+    val coverBytes: ByteArray? = null,
+    val sourceFilePath: String? = null
+)
+
+data class DiscoveredBook(
+    val filePath: String,
+    val fileName: String,
+    val title: String,
+    val author: String,
+    val format: String,
+    val fileSizeBytes: Long,
+    val lastModified: Long,
+    val coverPath: String? = null
 )
 
 data class PlaybackUiState(

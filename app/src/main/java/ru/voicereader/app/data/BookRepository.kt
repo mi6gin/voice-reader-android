@@ -81,7 +81,9 @@ class BookRepository(
                         currentParagraph = obj.optInt("currentParagraph", 0),
                         currentChunk = obj.optInt("currentChunk", 0),
                         isFinished = obj.optBoolean("isFinished", false),
-                        lastOpenedAt = obj.optLong("lastOpenedAt", 0L)
+                        lastOpenedAt = obj.optLong("lastOpenedAt", 0L),
+                        coverPath = obj.optString("coverPath", "").ifBlank { null },
+                        sourceFilePath = obj.optString("sourceFilePath", "").ifBlank { null }
                     )
                 )
             }
@@ -112,6 +114,15 @@ class BookRepository(
             writeFileAtomic(File(booksDir, "$id.chapters.json"), chaptersArr.toString())
         }
 
+        var savedCoverPath: String? = null
+        val rawCover = parsed.coverBytes
+        if (rawCover != null && rawCover.isNotEmpty()) {
+            val coverFile = File(booksDir, "$id.cover.jpg")
+            if (BookScanner.saveScaledCover(rawCover, coverFile)) {
+                savedCoverPath = coverFile.absolutePath
+            }
+        }
+
         val meta = BookMetadata(
             id = id,
             title = parsed.title,
@@ -121,7 +132,9 @@ class BookRepository(
             currentParagraph = 0,
             currentChunk = 0,
             isFinished = false,
-            lastOpenedAt = System.currentTimeMillis()
+            lastOpenedAt = System.currentTimeMillis(),
+            coverPath = savedCoverPath,
+            sourceFilePath = parsed.sourceFilePath
         )
         val updated = listOf(meta) + getBooks().filterNot { it.id == id }
         writeIndex(updated)
@@ -259,6 +272,7 @@ class BookRepository(
         File(booksDir, "$bookId.json").delete()
         File(booksDir, "$bookId.chapters.json").delete()
         File(booksDir, "$bookId.bookmarks.json").delete()
+        File(booksDir, "$bookId.cover.jpg").delete()
         val remaining = getBooks().filterNot { it.id == bookId }
         writeIndex(remaining)
     }
@@ -276,6 +290,8 @@ class BookRepository(
                 put("currentChunk", b.currentChunk)
                 put("isFinished", b.isFinished)
                 put("lastOpenedAt", b.lastOpenedAt)
+                if (b.coverPath != null) put("coverPath", b.coverPath)
+                if (b.sourceFilePath != null) put("sourceFilePath", b.sourceFilePath)
             }
             arr.put(obj)
         }
