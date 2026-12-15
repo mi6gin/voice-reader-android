@@ -175,6 +175,9 @@ class MainActivity : ComponentActivity() {
                             onParagraphClick = { idx ->
                                 PlaybackController.jumpToParagraph(this@MainActivity, idx, autoPlay = true)
                             },
+                            onReadingPositionChanged = { idx ->
+                                PlaybackController.updateReadingPositionFromScroll(idx)
+                            },
                             onToggleBookmark = { PlaybackController.toggleBookmark(this@MainActivity) },
                             onOpenSettings = { showSettings = true },
                             onClearError = { PlaybackController.clearError() }

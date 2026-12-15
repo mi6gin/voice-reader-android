@@ -129,6 +129,7 @@ data class PlaybackUiState(
     val bookmarks: List<Bookmark> = emptyList(),
     val currentParagraphIndex: Int = 0,
     val currentChunkIndex: Int = 0,
+    val programmaticScrollToken: Long = 0L,
     val isPlaying: Boolean = false,
     val isSynthesizing: Boolean = false,
     val isModelLoading: Boolean = false,

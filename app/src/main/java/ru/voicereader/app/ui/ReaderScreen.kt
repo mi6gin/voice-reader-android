@@ -43,6 +43,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -55,11 +56,16 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlin.math.abs
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -91,6 +97,7 @@ fun ReaderScreen(
     onPrevParagraph: () -> Unit,
     onNextParagraph: () -> Unit,
     onParagraphClick: (Int) -> Unit,
+    onReadingPositionChanged: (Int) -> Unit,
     onToggleBookmark: () -> Unit,
     onOpenSettings: () -> Unit,
     onClearError: () -> Unit
@@ -110,14 +117,57 @@ fun ReaderScreen(
     }
     val currentChapter = state.chapters.getOrNull(currentChapterIndex)
 
-    LaunchedEffect(state.currentParagraphIndex) {
-        if (state.paragraphs.isNotEmpty() && state.currentParagraphIndex in state.paragraphs.indices) {
+    // Текущий верхний читаемый абзац на экране
+    val visibleParagraphIndex by remember(state.paragraphs.size) {
+        derivedStateOf {
+            val items = listState.layoutInfo.visibleItemsInfo
+                .filter { it.index in state.paragraphs.indices }
+            val first = items.firstOrNull() ?: return@derivedStateOf state.currentParagraphIndex
+            val scrolledPastHalf = first.size > 0 && (-first.offset > first.size * 0.55f)
+            if (scrolledPastHalf && first.index + 1 <= state.paragraphs.lastIndex) {
+                first.index + 1
+            } else {
+                first.index
+            }
+        }
+    }
+
+    // Автоматически отслеживаем прогресс чтения глазами (когда озвучка на паузе)
+    LaunchedEffect(listState, state.isPlaying, state.paragraphs.size) {
+        if (state.isPlaying || state.paragraphs.isEmpty()) return@LaunchedEffect
+        var userTouchedScroll = false
+        snapshotFlow { listState.isScrollInProgress to visibleParagraphIndex }
+            .distinctUntilChanged()
+            .collect { (scrolling, visibleIdx) ->
+                if (scrolling) {
+                    userTouchedScroll = true
+                }
+                if (userTouchedScroll) {
+                    if (scrolling) {
+                        delay(180L)
+                    }
+                    onReadingPositionChanged(visibleIdx)
+                }
+            }
+    }
+
+    // Программная прокрутка только при озвучке, кнопках Назад/Вперёд или выборе главы/закладки
+    LaunchedEffect(state.programmaticScrollToken) {
+        if (state.programmaticScrollToken > 0L &&
+            !listState.isScrollInProgress &&
+            state.paragraphs.isNotEmpty() &&
+            state.currentParagraphIndex in state.paragraphs.indices
+        ) {
             listState.animateScrollToItem(
                 index = state.currentParagraphIndex,
                 scrollOffset = -120
             )
         }
     }
+
+    val showReadFromHere = state.isPlaying &&
+        state.paragraphs.isNotEmpty() &&
+        abs(visibleParagraphIndex - state.currentParagraphIndex) >= 2
 
     Scaffold(
         containerColor = palette.background,
@@ -218,118 +268,158 @@ fun ReaderScreen(
                 color = palette.surface,
                 shadowElevation = 10.dp
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
-                ) {
-                    val timerSuffix = when {
-                        state.sleepTimer == SleepTimerOption.END_OF_CHAPTER -> "  •  Таймер: до конца главы"
-                        state.sleepTimerRemainingSec != null && state.sleepTimerRemainingSec > 0 -> {
-                            val mins = (state.sleepTimerRemainingSec + 59) / 60
-                            "  •  Таймер: $mins мин"
-                        }
-                        else -> ""
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    val progressFraction = when {
+                        state.currentBook?.isFinished == true -> 1f
+                        state.paragraphs.size <= 1 -> 0f
+                        else -> (state.currentParagraphIndex.toFloat() / (state.paragraphs.size - 1)).coerceIn(0f, 1f)
                     }
-                    val statusText = when {
-                        state.errorMessage != null -> state.errorMessage
-                        state.statusMessage != null -> state.statusMessage
-                        state.paragraphs.isNotEmpty() ->
-                            "Абзац ${state.currentParagraphIndex + 1} из ${state.paragraphs.size}$timerSuffix"
-                        else -> ""
-                    }
-                    if (statusText.isNotBlank()) {
-                        Text(
-                            text = statusText,
-                            fontSize = 15.sp,
-                            color = if (state.errorMessage != null) palette.primary else palette.textSecondary,
-                            maxLines = if (state.errorMessage != null) 6 else 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 10.dp)
-                                .clickable(enabled = state.errorMessage != null, onClick = onClearError)
-                        )
-                    }
+                    LinearProgressIndicator(
+                        progress = { progressFraction },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp),
+                        color = palette.primary,
+                        trackColor = palette.surfaceVariant
+                    )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
-                        FilledTonalButton(
-                            onClick = onPrevParagraph,
-                            enabled = state.currentParagraphIndex > 0,
-                            shape = RoundedCornerShape(16.dp),
-                            contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier
-                                .height(68.dp)
-                                .width(76.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.SkipPrevious,
-                                contentDescription = "Предыдущий абзац",
-                                modifier = Modifier.size(36.dp)
-                            )
-                        }
-
-                        Button(
-                            onClick = onTogglePlayPause,
-                            shape = RoundedCornerShape(18.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = palette.primary,
-                                contentColor = palette.onPrimary
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(68.dp)
-                        ) {
-                            if (state.isModelLoading || (state.isPlaying && state.isSynthesizing)) {
-                                CircularProgressIndicator(
-                                    color = palette.onPrimary,
-                                    modifier = Modifier.size(26.dp),
-                                    strokeWidth = 3.dp
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    text = if (state.isModelLoading) "Загрузка..." else "Пауза",
-                                    fontSize = 21.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            } else if (state.isPlaying) {
-                                Icon(
-                                    imageVector = Icons.Default.Pause,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(34.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text("Пауза", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                            } else {
+                        if (showReadFromHere) {
+                            FilledTonalButton(
+                                onClick = { onParagraphClick(visibleParagraphIndex) },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp)
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.PlayArrow,
                                     contentDescription = null,
-                                    modifier = Modifier.size(34.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
-                                Spacer(Modifier.width(8.dp))
-                                Text("Читать", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Читать отсюда (абзац ${visibleParagraphIndex + 1})",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
 
-                        FilledTonalButton(
-                            onClick = onNextParagraph,
-                            enabled = state.currentParagraphIndex < state.paragraphs.lastIndex,
-                            shape = RoundedCornerShape(16.dp),
-                            contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier
-                                .height(68.dp)
-                                .width(76.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.SkipNext,
-                                contentDescription = "Следующий абзац",
-                                modifier = Modifier.size(36.dp)
+                        val timerSuffix = when {
+                            state.sleepTimer == SleepTimerOption.END_OF_CHAPTER -> "  •  Таймер: до конца главы"
+                            state.sleepTimerRemainingSec != null && state.sleepTimerRemainingSec > 0 -> {
+                                val mins = (state.sleepTimerRemainingSec + 59) / 60
+                                "  •  Таймер: $mins мин"
+                            }
+                            else -> ""
+                        }
+                        val progressPct = (progressFraction * 100f).toInt()
+                        val statusText = when {
+                            state.errorMessage != null -> state.errorMessage
+                            state.statusMessage != null -> state.statusMessage
+                            state.paragraphs.isNotEmpty() ->
+                                "Абзац ${state.currentParagraphIndex + 1} из ${state.paragraphs.size}  •  $progressPct%$timerSuffix"
+                            else -> ""
+                        }
+                        if (statusText.isNotBlank()) {
+                            Text(
+                                text = statusText,
+                                fontSize = 15.sp,
+                                color = if (state.errorMessage != null) palette.primary else palette.textSecondary,
+                                maxLines = if (state.errorMessage != null) 6 else 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 10.dp)
+                                    .clickable(enabled = state.errorMessage != null, onClick = onClearError)
                             )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilledTonalButton(
+                                onClick = onPrevParagraph,
+                                enabled = state.currentParagraphIndex > 0,
+                                shape = RoundedCornerShape(16.dp),
+                                contentPadding = PaddingValues(0.dp),
+                                modifier = Modifier
+                                    .height(68.dp)
+                                    .width(76.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SkipPrevious,
+                                    contentDescription = "Предыдущий абзац",
+                                    modifier = Modifier.size(36.dp)
+                                )
+                            }
+
+                            Button(
+                                onClick = onTogglePlayPause,
+                                shape = RoundedCornerShape(18.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = palette.primary,
+                                    contentColor = palette.onPrimary
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(68.dp)
+                            ) {
+                                if (state.isModelLoading || (state.isPlaying && state.isSynthesizing)) {
+                                    CircularProgressIndicator(
+                                        color = palette.onPrimary,
+                                        modifier = Modifier.size(26.dp),
+                                        strokeWidth = 3.dp
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = if (state.isModelLoading) "Загрузка..." else "Пауза",
+                                        fontSize = 21.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                } else if (state.isPlaying) {
+                                    Icon(
+                                        imageVector = Icons.Default.Pause,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(34.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Пауза", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.PlayArrow,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(34.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Читать", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+
+                            FilledTonalButton(
+                                onClick = onNextParagraph,
+                                enabled = state.currentParagraphIndex < state.paragraphs.lastIndex,
+                                shape = RoundedCornerShape(16.dp),
+                                contentPadding = PaddingValues(0.dp),
+                                modifier = Modifier
+                                    .height(68.dp)
+                                    .width(76.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SkipNext,
+                                    contentDescription = "Следующий абзац",
+                                    modifier = Modifier.size(36.dp)
+                                )
+                            }
                         }
                     }
                 }

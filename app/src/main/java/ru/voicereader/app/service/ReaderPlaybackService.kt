@@ -140,7 +140,7 @@ object PlaybackController {
         val state = _uiState.value
         if (state.paragraphs.isEmpty()) return
         val nextIdx = (state.currentParagraphIndex + 1).coerceIn(0, state.paragraphs.lastIndex)
-        updatePosition(nextIdx, chunkIndex = 0, isFinished = false)
+        updatePosition(nextIdx, chunkIndex = 0, isFinished = false, requestScroll = true)
         if (state.isPlaying) {
             sendAction(context, ReaderPlaybackService.ACTION_RESTART)
         }
@@ -150,7 +150,7 @@ object PlaybackController {
         val state = _uiState.value
         if (state.paragraphs.isEmpty()) return
         val prevIdx = (state.currentParagraphIndex - 1).coerceIn(0, state.paragraphs.lastIndex)
-        updatePosition(prevIdx, chunkIndex = 0, isFinished = false)
+        updatePosition(prevIdx, chunkIndex = 0, isFinished = false, requestScroll = true)
         if (state.isPlaying) {
             sendAction(context, ReaderPlaybackService.ACTION_RESTART)
         }
@@ -161,10 +161,22 @@ object PlaybackController {
         if (state.paragraphs.isEmpty()) return
         val safe = index.coerceIn(0, state.paragraphs.lastIndex)
         val wasPlaying = state.isPlaying
-        updatePosition(safe, chunkIndex = 0, isFinished = false)
+        updatePosition(safe, chunkIndex = 0, isFinished = false, requestScroll = true)
         if (autoPlay || wasPlaying) {
             sendAction(context, ReaderPlaybackService.ACTION_PLAY)
         }
+    }
+
+    /**
+     * Обновляет позицию чтения при прокрутке текста глазами (когда озвучка на паузе),
+     * не вызывая обратную программную прокрутку экрана.
+     */
+    fun updateReadingPositionFromScroll(paragraphIndex: Int) {
+        val state = _uiState.value
+        if (state.isPlaying || state.paragraphs.isEmpty()) return
+        val safe = paragraphIndex.coerceIn(0, state.paragraphs.lastIndex)
+        if (safe == state.currentParagraphIndex) return
+        updatePosition(safe, chunkIndex = 0, isFinished = false, requestScroll = false)
     }
 
     fun setSleepTimer(context: Context, option: SleepTimerOption) {
@@ -200,12 +212,23 @@ object PlaybackController {
         _uiState.update(transform)
     }
 
-    internal fun updatePosition(paragraphIndex: Int, chunkIndex: Int, isFinished: Boolean = false) {
+    internal fun updatePosition(
+        paragraphIndex: Int,
+        chunkIndex: Int,
+        isFinished: Boolean = false,
+        requestScroll: Boolean = false
+    ) {
         val book = _uiState.value.currentBook ?: return
         _uiState.update {
+            val changedParagraph = it.currentParagraphIndex != paragraphIndex
             it.copy(
                 currentParagraphIndex = paragraphIndex,
                 currentChunkIndex = chunkIndex,
+                programmaticScrollToken = if (requestScroll && (changedParagraph || it.programmaticScrollToken == 0L)) {
+                    it.programmaticScrollToken + 1L
+                } else {
+                    it.programmaticScrollToken
+                },
                 currentBook = book.copy(
                     currentParagraph = paragraphIndex,
                     currentChunk = chunkIndex,
@@ -339,7 +362,7 @@ class ReaderPlaybackService : Service() {
         if (state.paragraphs.isEmpty()) return
         val nextIdx = (state.currentParagraphIndex + delta).coerceIn(0, state.paragraphs.lastIndex)
         val wasPlaying = state.isPlaying
-        PlaybackController.updatePosition(nextIdx, chunkIndex = 0, isFinished = false)
+        PlaybackController.updatePosition(nextIdx, chunkIndex = 0, isFinished = false, requestScroll = true)
         if (wasPlaying) {
             startPlayback()
         } else {
@@ -527,7 +550,8 @@ class ReaderPlaybackService : Service() {
                     PlaybackController.updatePosition(
                         paragraphIndex = prepared.paragraphIndex,
                         chunkIndex = prepared.chunkIndex,
-                        isFinished = false
+                        isFinished = false,
+                        requestScroll = prepared.paragraphIndex != lastParagraph
                     )
                     if (prepared.paragraphIndex != lastParagraph) {
                         lastParagraph = prepared.paragraphIndex
