@@ -84,6 +84,7 @@ object PlaybackController {
             val bookmarks = repo!!.loadBookmarks(book.id)
             val safeIndex = book.currentParagraph.coerceIn(0, (paragraphs.size - 1).coerceAtLeast(0))
             val safeChunk = if (book.isFinished) 0 else book.currentChunk.coerceAtLeast(0)
+            val safeListened = if (book.lastListenedParagraph in paragraphs.indices) book.lastListenedParagraph else -1
             _uiState.value = PlaybackUiState(
                 currentBook = book,
                 paragraphs = paragraphs,
@@ -91,6 +92,7 @@ object PlaybackController {
                 bookmarks = bookmarks,
                 currentParagraphIndex = safeIndex,
                 currentChunkIndex = safeChunk,
+                lastListenedParagraph = safeListened,
                 isPlaying = false
             )
             repo!!.updateProgress(book.id, safeIndex, safeChunk, book.isFinished)
@@ -161,22 +163,48 @@ object PlaybackController {
         if (state.paragraphs.isEmpty()) return
         val safe = index.coerceIn(0, state.paragraphs.lastIndex)
         val wasPlaying = state.isPlaying
-        updatePosition(safe, chunkIndex = 0, isFinished = false, requestScroll = true)
+        updatePosition(safe, chunkIndex = 0, isFinished = false, requestScroll = true, markAsListened = autoPlay || wasPlaying)
         if (autoPlay || wasPlaying) {
             sendAction(context, ReaderPlaybackService.ACTION_PLAY)
         }
     }
 
+    fun playFromParagraph(context: Context, index: Int) {
+        val state = _uiState.value
+        if (state.paragraphs.isEmpty()) return
+        val safe = index.coerceIn(0, state.paragraphs.lastIndex)
+        val keepChunk = if (safe == state.lastListenedParagraph) {
+            state.currentBook?.lastListenedChunk ?: 0
+        } else {
+            0
+        }
+        updatePosition(safe, chunkIndex = keepChunk, isFinished = false, requestScroll = false, markAsListened = true)
+        sendAction(context, ReaderPlaybackService.ACTION_PLAY)
+    }
+
+    fun playFromLastListened(context: Context) {
+        val state = _uiState.value
+        if (state.paragraphs.isEmpty()) return
+        val target = if (state.lastListenedParagraph in state.paragraphs.indices) {
+            state.lastListenedParagraph
+        } else {
+            state.currentParagraphIndex
+        }
+        val chunk = state.currentBook?.lastListenedChunk ?: 0
+        updatePosition(target, chunkIndex = chunk, isFinished = false, requestScroll = true, markAsListened = true)
+        sendAction(context, ReaderPlaybackService.ACTION_PLAY)
+    }
+
     /**
      * Обновляет позицию чтения при прокрутке текста глазами (когда озвучка на паузе),
-     * не вызывая обратную программную прокрутку экрана.
+     * не вызывая обратную программную прокрутку экрана и не затирая место последнего прослушивания.
      */
     fun updateReadingPositionFromScroll(paragraphIndex: Int) {
         val state = _uiState.value
         if (state.isPlaying || state.paragraphs.isEmpty()) return
         val safe = paragraphIndex.coerceIn(0, state.paragraphs.lastIndex)
         if (safe == state.currentParagraphIndex) return
-        updatePosition(safe, chunkIndex = 0, isFinished = false, requestScroll = false)
+        updatePosition(safe, chunkIndex = 0, isFinished = false, requestScroll = false, markAsListened = false)
     }
 
     fun setSleepTimer(context: Context, option: SleepTimerOption) {
@@ -216,14 +244,18 @@ object PlaybackController {
         paragraphIndex: Int,
         chunkIndex: Int,
         isFinished: Boolean = false,
-        requestScroll: Boolean = false
+        requestScroll: Boolean = false,
+        markAsListened: Boolean = false
     ) {
         val book = _uiState.value.currentBook ?: return
+        val newListenedParagraph = if (markAsListened) paragraphIndex else book.lastListenedParagraph
+        val newListenedChunk = if (markAsListened) chunkIndex else book.lastListenedChunk
         _uiState.update {
             val changedParagraph = it.currentParagraphIndex != paragraphIndex
             it.copy(
                 currentParagraphIndex = paragraphIndex,
                 currentChunkIndex = chunkIndex,
+                lastListenedParagraph = newListenedParagraph,
                 programmaticScrollToken = if (requestScroll && (changedParagraph || it.programmaticScrollToken == 0L)) {
                     it.programmaticScrollToken + 1L
                 } else {
@@ -232,11 +264,20 @@ object PlaybackController {
                 currentBook = book.copy(
                     currentParagraph = paragraphIndex,
                     currentChunk = chunkIndex,
+                    lastListenedParagraph = newListenedParagraph,
+                    lastListenedChunk = newListenedChunk,
                     isFinished = isFinished
                 )
             )
         }
-        repo?.updateProgress(book.id, paragraphIndex, chunkIndex, isFinished)
+        repo?.updateProgress(
+            bookId = book.id,
+            paragraphIndex = paragraphIndex,
+            chunkIndex = chunkIndex,
+            isFinished = isFinished,
+            lastListenedParagraph = if (markAsListened) paragraphIndex else null,
+            lastListenedChunk = if (markAsListened) chunkIndex else null
+        )
         refreshLibrary()
     }
 
@@ -551,7 +592,8 @@ class ReaderPlaybackService : Service() {
                         paragraphIndex = prepared.paragraphIndex,
                         chunkIndex = prepared.chunkIndex,
                         isFinished = false,
-                        requestScroll = prepared.paragraphIndex != lastParagraph
+                        requestScroll = prepared.paragraphIndex != lastParagraph,
+                        markAsListened = true
                     )
                     if (prepared.paragraphIndex != lastParagraph) {
                         lastParagraph = prepared.paragraphIndex

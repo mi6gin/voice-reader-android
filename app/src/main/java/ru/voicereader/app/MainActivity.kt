@@ -170,6 +170,12 @@ class MainActivity : ComponentActivity() {
                             settings = settings,
                             onBack = { PlaybackController.closeBook(this@MainActivity) },
                             onTogglePlayPause = { PlaybackController.togglePlayPause(this@MainActivity) },
+                            onPlayFromParagraph = { idx ->
+                                PlaybackController.playFromParagraph(this@MainActivity, idx)
+                            },
+                            onPlayFromLastListened = {
+                                PlaybackController.playFromLastListened(this@MainActivity)
+                            },
                             onPrevParagraph = { PlaybackController.previousParagraph(this@MainActivity) },
                             onNextParagraph = { PlaybackController.nextParagraph(this@MainActivity) },
                             onParagraphClick = { idx ->

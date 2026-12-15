@@ -80,6 +80,8 @@ class BookRepository(
                         totalParagraphs = obj.optInt("totalParagraphs", 0),
                         currentParagraph = obj.optInt("currentParagraph", 0),
                         currentChunk = obj.optInt("currentChunk", 0),
+                        lastListenedParagraph = obj.optInt("lastListenedParagraph", -1),
+                        lastListenedChunk = obj.optInt("lastListenedChunk", 0),
                         isFinished = obj.optBoolean("isFinished", false),
                         lastOpenedAt = obj.optLong("lastOpenedAt", 0L),
                         coverPath = obj.optString("coverPath", "").ifBlank { null },
@@ -249,14 +251,21 @@ class BookRepository(
         bookId: String,
         paragraphIndex: Int,
         chunkIndex: Int = 0,
-        isFinished: Boolean = false
+        isFinished: Boolean = false,
+        lastListenedParagraph: Int? = null,
+        lastListenedChunk: Int? = null
     ) {
         val books = getBooks().map { book ->
             if (book.id == bookId) {
-                val safeParagraph = paragraphIndex.coerceIn(0, (book.totalParagraphs - 1).coerceAtLeast(0))
+                val maxIdx = (book.totalParagraphs - 1).coerceAtLeast(0)
+                val safeParagraph = paragraphIndex.coerceIn(0, maxIdx)
+                val safeListened = lastListenedParagraph?.coerceIn(0, maxIdx) ?: book.lastListenedParagraph
+                val safeListenedChunk = lastListenedChunk?.coerceAtLeast(0) ?: book.lastListenedChunk
                 book.copy(
                     currentParagraph = safeParagraph,
                     currentChunk = chunkIndex.coerceAtLeast(0),
+                    lastListenedParagraph = safeListened,
+                    lastListenedChunk = safeListenedChunk,
                     isFinished = isFinished,
                     lastOpenedAt = System.currentTimeMillis()
                 )
@@ -288,6 +297,8 @@ class BookRepository(
                 put("totalParagraphs", b.totalParagraphs)
                 put("currentParagraph", b.currentParagraph)
                 put("currentChunk", b.currentChunk)
+                put("lastListenedParagraph", b.lastListenedParagraph)
+                put("lastListenedChunk", b.lastListenedChunk)
                 put("isFinished", b.isFinished)
                 put("lastOpenedAt", b.lastOpenedAt)
                 if (b.coverPath != null) put("coverPath", b.coverPath)

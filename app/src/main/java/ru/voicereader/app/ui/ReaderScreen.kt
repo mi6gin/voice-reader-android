@@ -33,10 +33,9 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -51,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -94,6 +94,8 @@ fun ReaderScreen(
     settings: ReaderSettings,
     onBack: () -> Unit,
     onTogglePlayPause: () -> Unit,
+    onPlayFromParagraph: (Int) -> Unit,
+    onPlayFromLastListened: () -> Unit,
     onPrevParagraph: () -> Unit,
     onNextParagraph: () -> Unit,
     onParagraphClick: (Int) -> Unit,
@@ -107,6 +109,7 @@ fun ReaderScreen(
         initialFirstVisibleItemIndex = state.currentParagraphIndex.coerceAtLeast(0)
     )
     var showTocSheet by remember { mutableStateOf(false) }
+    var showResumeChoiceDialog by remember { mutableStateOf(false) }
 
     val isBookmarked = state.bookmarks.any { it.paragraphIndex == state.currentParagraphIndex }
     val chapterIndexSet = remember(state.chapters) {
@@ -364,7 +367,20 @@ fun ReaderScreen(
                             }
 
                             Button(
-                                onClick = onTogglePlayPause,
+                                onClick = {
+                                    if (state.isPlaying) {
+                                        onTogglePlayPause()
+                                    } else {
+                                        val lastListened = state.lastListenedParagraph
+                                        if (lastListened in state.paragraphs.indices &&
+                                            lastListened != visibleParagraphIndex
+                                        ) {
+                                            showResumeChoiceDialog = true
+                                        } else {
+                                            onPlayFromParagraph(visibleParagraphIndex)
+                                        }
+                                    }
+                                },
                                 shape = RoundedCornerShape(18.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = palette.primary,
@@ -435,37 +451,111 @@ fun ReaderScreen(
                 .padding(innerPadding)
         ) {
             itemsIndexed(state.paragraphs) { index, paragraph ->
-                val isCurrent = index == state.currentParagraphIndex
                 val isChapterHeading = index in chapterIndexSet
-                // Одинаковые отступы и толщина рамки у всех абзацев, чтобы строки не прыгали при подсветке
-                Card(
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isCurrent) palette.activeParagraphBg else Color.Transparent
-                    ),
-                    border = BorderStroke(
-                        width = 2.dp,
-                        color = if (isCurrent) palette.activeParagraphBorder else Color.Transparent
-                    ),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                // Чистый книжный текст без рамки и выделения активного абзаца
+                Text(
+                    text = paragraph,
+                    fontSize = if (isChapterHeading) (settings.fontSizeSp + 3).sp else settings.fontSizeSp.sp,
+                    fontWeight = if (isChapterHeading) FontWeight.Bold else FontWeight.Normal,
+                    lineHeight = if (isChapterHeading) ((settings.fontSizeSp + 3) * 1.35f).sp else (settings.fontSizeSp * 1.45f).sp,
+                    color = if (isChapterHeading) palette.primary else palette.textPrimary,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onParagraphClick(index) }
-                ) {
-                    Text(
-                        text = paragraph,
-                        fontSize = if (isChapterHeading) (settings.fontSizeSp + 3).sp else settings.fontSizeSp.sp,
-                        fontWeight = if (isChapterHeading) FontWeight.Bold else FontWeight.Normal,
-                        lineHeight = if (isChapterHeading) ((settings.fontSizeSp + 3) * 1.35f).sp else (settings.fontSizeSp * 1.45f).sp,
-                        color = if (isChapterHeading && !isCurrent) palette.primary else palette.textPrimary,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                    )
-                }
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                )
             }
             item {
                 Spacer(Modifier.height(48.dp))
             }
         }
+    }
+
+    if (showResumeChoiceDialog) {
+        val lastIdx = state.lastListenedParagraph.coerceIn(0, (state.paragraphs.size - 1).coerceAtLeast(0))
+        val curIdx = visibleParagraphIndex.coerceIn(0, (state.paragraphs.size - 1).coerceAtLeast(0))
+        val lastPreview = state.paragraphs.getOrNull(lastIdx).orEmpty().take(70)
+        val curPreview = state.paragraphs.getOrNull(curIdx).orEmpty().take(70)
+
+        AlertDialog(
+            onDismissRequest = { showResumeChoiceDialog = false },
+            title = {
+                Text(
+                    text = "Откуда начать чтение?",
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Текущее место (абзац ${curIdx + 1}):",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.primary
+                        )
+                        Text(
+                            text = "«$curPreview…»",
+                            fontSize = 15.sp,
+                            color = palette.textSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Где остановились в прошлый раз (абзац ${lastIdx + 1}):",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary
+                        )
+                        Text(
+                            text = "«$lastPreview…»",
+                            fontSize = 15.sp,
+                            color = palette.textSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Button(
+                        onClick = {
+                            showResumeChoiceDialog = false
+                            onPlayFromParagraph(curIdx)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.primary,
+                            contentColor = palette.onPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                    ) {
+                        Text("С текущего места", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            showResumeChoiceDialog = false
+                            onPlayFromLastListened()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                    ) {
+                        Text("Где остановились в прошлый раз", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showResumeChoiceDialog = false }) {
+                    Text("Отмена", fontSize = 16.sp)
+                }
+            }
+        )
     }
 
     if (showTocSheet) {
